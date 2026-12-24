@@ -71,10 +71,11 @@ ReportDefinitions:
         isMandatory: false
         searchClause: AND tp.booking_no = $bookingno
       - name: mobilenumber
-        label: Mobile Number
+        label: Mobile Number (Legacy)
         type: string
         source: tp
         isMandatory: false
+        # Legacy-only: eg_user.mobilenumber is encrypted, so profile-backed bookings must be searched via bookingno or tp-services _search
         searchClause: AND tp.mobile_number = $mobilenumber
       - name: status
         label: Status
@@ -101,20 +102,24 @@ ReportDefinitions:
         tp.booking_no AS bookingno,
         tp.tenant_id AS tenantid,
         tp.reason_for_pruning AS reasonofpruning,
-        tp.latitude,
-        tp.longitude,
+        COALESCE(tp.latitude::text, uaddr.latitude::text) AS latitude,
+        COALESCE(tp.longitude::text, uaddr.longitude::text) AS longitude,
         tp.application_date AS applicationdate,
         tp.booking_status AS status,
-        tp.mobile_number AS mobilenumber,
-        INITCAP(a.name) AS name,
-        CONCAT(
-          COALESCE(addr.house_no, ''), ' ',
-          COALESCE(addr.address_line_1, ''), ' ',
-          COALESCE(addr.address_line_2, ''), ' ',
-          COALESCE(addr.street_name, ''), ' ',
-          COALESCE(addr.city, ''), ' ',
-          COALESCE(addr.locality, '')
-        ) AS address,
+        COALESCE(u.mobilenumber, tp.mobile_number) AS mobilenumber,
+        u.name AS name,
+        CASE
+          WHEN uaddr.id IS NOT NULL THEN
+            CONCAT_WS(' ',
+              NULLIF(uaddr.housenumber, ''),
+              NULLIF(uaddr.address, ''),
+              NULLIF(uaddr.address2, ''),
+              NULLIF(uaddr.streetname, ''),
+              NULLIF(uaddr.city, ''),
+              NULLIF(uaddr.locality, '')
+            )
+          ELSE NULL
+        END AS address,
         CASE 
           WHEN tp.booking_status = 'TREE_PRUNING_SERVICE_COMPLETED' 
           THEN TO_CHAR(TO_TIMESTAMP(tp.lastmodifiedtime / 1000), 'DD-MM-YYYY HH24:MI:SS')
@@ -122,11 +127,11 @@ ReportDefinitions:
         END AS completiondate
       FROM 
         upyog_rs_tree_pruning_booking_detail tp
-      JOIN 
-        upyog_rs_tree_pruning_applicant_details a 
-        ON tp.booking_id = a.booking_id
-      JOIN 
-        upyog_rs_tree_pruning_address_details addr 
-        ON a.applicant_id = addr.applicant_id
+      LEFT JOIN
+        eg_user u
+        ON tp.applicant_uuid = u.uuid
+      LEFT JOIN
+        eg_user_address uaddr
+        ON CASE WHEN tp.address_detail_id ~ '^[0-9]+$' THEN tp.address_detail_id::bigint END = uaddr.id
       WHERE 
         1=1
